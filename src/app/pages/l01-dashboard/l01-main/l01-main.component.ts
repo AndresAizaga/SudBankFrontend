@@ -3,52 +3,73 @@
  * Manual de Control de Inversiones - Marzo 2017
  * Superintendencia de Bancos del Ecuador
  * 
- * COMPONENTE RECONSTRUIDO COMPLETAMENTE - SIN CÓDIGO MUERTO
+ * COMPONENTE SIMPLIFICADO SIGUIENDO EL PATRÓN L02
  */
 
 import { Component, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { CommonModule } from '@angular/common';
-import { L01ExportData } from '../../../models/l01-export.model';
-import { L01CatalogService } from '../../../services/l01-catalog.service';
-import { L01RegulatoryService, L01RegulatoryData } from '../../../services/l01-regulatory.service';
-import { L01ExportService } from '../../../services/l01-export.service';
-import { LogMonitorComponent } from '../../../components/debug/log-monitor/log-monitor.component';
-import { L01ModalFormComponent } from '../../../components/l01/l01-modal-form/l01-modal-form.component';
-import { LoggerService } from '../../../services/logger.service';
-import { TxtLoggerService } from '../../../services/txt-logger.service';
+import { L01NuevoRegistroNesComponent } from '../../../components/l01/l01-nuevo-registro-nes/l01-nuevo-registro-nes.component';
+import { L01NuevoEmisorComponent } from '../../../components/l01/l01-nuevo-emisor/l01-nuevo-emisor.component';
+import { L01FieldsTableComponent } from '../../../components/l01/l01-fields-table/l01-fields-table.component';
+import { FilterRow, L01CatalogService, L01Resume } from '../../../services/l01-catalog.service';
+import { L01Service, L01Record } from '../../../services/l01/l01.service';
+import { T4Service } from '../../../services/t4.service';
+import { T73Service } from '../../../services/t73.service';
+import { T173Service } from '../../../services/t173.service';
+import { T164Service } from '../../../services/t164.service';
 import { environment } from '../../../../environments/environment';
-import { getL01FieldTooltip, L01FieldTooltip, L01_STRUCTURE_INFO } from '../../../utils/l01-field-tooltips';
-import { HttpClient } from '@angular/common/http';
+import { FilterComponent } from '../../../shared/filter/filter.component';
+
+
+
 
 @Component({
   selector: 'app-l01-main',
   templateUrl: './l01-main.component.html',
   styleUrls: ['./l01-main.component.scss'],
   standalone: true,
-  imports: [
-    CommonModule,
-    FormsModule,
-    L01ModalFormComponent,
-    LogMonitorComponent
-  ],
+  imports: [FormsModule, CommonModule, L01NuevoRegistroNesComponent, L01NuevoEmisorComponent, L01FieldsTableComponent, FilterComponent]
 })
 export class L01MainComponent implements OnInit {
   // ========================================
   // PROPIEDADES BÁSICAS DEL COMPONENTE
   // ========================================
-  
-  // Datos del reporte
-  datosL01: L01RegulatoryData[] = [];
-  registrosFiltrados: number = 0; // ✅ NUEVO: Contador de registros filtrados por validación L01
-  loading = false;
-  error = '';
 
-  // Filtros para el grid (NO para generación de reporte)
+  showModalForm = false;
+  showEmitterModal = false;
+  loading = false;
+  arrayResume: L01Resume[] = [];
+  filteredL01: FilterRow[] = [];
+
+  // Filtros para el grid
   tipoIdentificacion = '';
   clasificacion = '';
   tipoEmisor = '';
-  
+
+  seeFilterTable: boolean = false;
+
+  // Propiedades para manejo de errores y estado
+  error = '';
+  registrosFiltrados = 0;
+
+
+
+  // Catálogos para traducción
+  tabla4: any[] = [];
+  tabla73: any[] = [];
+  tabla173: any[] = [];
+  tabla164: any[] = [];
+
+
+  filterData: any[] = [];
+
+  displayedColumnsfilter: string[] = [
+    'tipoIdentificacion',
+    'identificacion',
+    'clasificacion',
+    'tipoEmisor'
+  ];
   // Columnas de la tabla según especificación oficial L01
   displayedColumns: string[] = [
     'tipoIdentificacion',    // Campo 1: Tipo de identificación (R/X) - Tabla 4
@@ -57,644 +78,338 @@ export class L01MainComponent implements OnInit {
     'tipoEmisor'             // Campo 4: Tipo de emisor (sectores económicos) - Tabla 73
   ];
 
-  // Datos para exportación
-  exportData: L01ExportData[] = [];
-  fechaCorte: Date = new Date();
-  usuarioActual = 'Christian Aguirre';
-  
-  // Control del monitor de logs
-  showLogMonitor = !environment.production;
-  isProduction = environment.production;
-  
-  // Catálogos dinámicos para filtros del grid
-  tiposIdentificacionL01: any[] = [];
-  tiposEmisorL01: any[] = [];
-  clasificacionesL01: any[] = [];
-  codigosExtranjerosL01: any[] = [];
-  
-  // Estados para modal de formulario
-  showModalForm = false;
-  editData: L01RegulatoryData | null = null;
-  isSaving = false;
-  
-  // Tooltips
-  tooltips = L01_STRUCTURE_INFO;
-  currentTooltip: L01FieldTooltip | null = null;
-  showTooltip = false;
-  tooltipPosition = { x: 0, y: 0 };
-  
-  // Datos filtrados para el grid
-  filteredDataL01: L01RegulatoryData[] = [];
-
   // ========================================
   // CONSTRUCTOR E INICIALIZACIÓN
   // ========================================
 
   constructor(
-    private catalogService: L01CatalogService,
-    private regulatoryService: L01RegulatoryService,
-    private exportService: L01ExportService,
-    private logger: LoggerService,
-    private txtLogger: TxtLoggerService,
-    private http: HttpClient
-  ) { 
-    this.logger.info('L01MainComponent', 'Componente inicializado');
-    this.txtLogger.info('L01MainComponent', 'Componente principal L01 inicializado con logs TXT');
-  }
+    private l01CatalogService: L01CatalogService,
+    private l01Service: L01Service,
+    private t4Service: T4Service,
+    private t73Service: T73Service,
+    private t173Service: T173Service,
+    private t164Service: T164Service
+  ) { }
 
   ngOnInit(): void {
-    this.loadInitialData();
+    this.loadCatalogs();
+    this.loadResume();
   }
+
+
 
   // ========================================
-  // CARGA DE DATOS INICIALES
+  // CARGA DE CATÁLOGOS
   // ========================================
 
   /**
-   * Carga datos iniciales del componente L01
-   * ✅ CORREGIDO: Sincronizar carga de catálogos antes de procesar datos
+   * Cargar catálogos necesarios para traducción
    */
-  private loadInitialData(): void {
-    this.logger.info('L01MainComponent', 'Iniciando carga de datos iniciales');
-    this.loading = true;
-    
-    // ✅ SINCRONIZAR: Cargar TODOS los catálogos primero, luego datos del backend
-    this.loadCatalogsForL01().then(() => {
-      this.txtLogger.info('L01MainComponent', 'Todos los catálogos cargados, procediendo con datos del backend');
-            this.loadRealDataFromBackend();
-    }).catch(error => {
-      this.txtLogger.error('L01MainComponent', 'Error al cargar catálogos', error);
-      this.loading = false;
-    });
-  }
-
-  /**
-   * Cargar catálogos para mapeo correcto de IDs
-   * ✅ CORREGIDO: Cargar TODOS los catálogos sin filtrar para mapear IDs reales
-   * ✅ SINCRONIZADO: Retorna Promise para esperar a que todos estén listos
-   */
-  private loadCatalogsForL01(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      let catalogsLoaded = 0;
-      const totalCatalogs = 4;
-      
-      const checkAllLoaded = () => {
-        catalogsLoaded++;
-        if (catalogsLoaded === totalCatalogs) {
-          this.txtLogger.info('L01MainComponent', 'Todos los catálogos cargados exitosamente', {
-            totalCatalogs: totalCatalogs,
-            catalogsLoaded: catalogsLoaded
-          });
-          resolve();
-        }
-      };
-      
-      const handleError = (error: any, catalogName: string) => {
-        this.logger.error('L01MainComponent', `Error al cargar ${catalogName}`, error);
-        reject(error);
-      };
-      
-      // Cargar Tipo de Identificación (T4) - TODOS para mapear IDs reales
-      this.catalogService.getTabla4().subscribe({
-        next: (data) => {
-          // ✅ CARGA COMPLETA: Todos los tipos para mapear IDs reales
-          this.tiposIdentificacionL01 = data;
-          
-          this.txtLogger.info('L01MainComponent', 'Tipos de Identificación T4 cargados completamente', {
-            totalRegistros: this.tiposIdentificacionL01.length,
-            todosLosRegistros: this.tiposIdentificacionL01.map(t => ({ id: t.id, codigo: t.codigo, descripcion: t.descripcion }))
-          });
-          checkAllLoaded();
-        },
-        error: (error) => handleError(error, 'Tipos de Identificación')
-      });
-
-      // Cargar Clasificaciones (T173) - TODAS para mapear IDs reales
-      this.catalogService.getTabla173().subscribe({
-        next: (data) => {
-          // ✅ CARGA COMPLETA: Todas las clasificaciones para mapear IDs reales
-          this.clasificacionesL01 = data;
-          
-          this.txtLogger.info('L01MainComponent', 'Clasificaciones T173 cargadas completamente', {
-            totalRegistros: this.clasificacionesL01.length,
-            todosLosRegistros: this.clasificacionesL01.map(c => ({ id: c.id, codigo: c.codigo, descripcion: c.descripcion }))
-          });
-          checkAllLoaded();
-        },
-        error: (error) => handleError(error, 'Clasificaciones')
-      });
-
-      // Cargar Tipos de Emisor (T73) - TODOS para mapear IDs reales
-      this.catalogService.getTabla73().subscribe({
-        next: (data) => {
-          // ✅ CARGA COMPLETA: Todos los tipos de emisor para mapear IDs reales
-          this.tiposEmisorL01 = data;
-          
-          this.txtLogger.info('L01MainComponent', 'Tipos de Emisor T73 cargados completamente', {
-            totalRegistros: this.tiposEmisorL01.length,
-            todosLosRegistros: this.tiposEmisorL01.map(t => ({ id: t.id, codigo: t.codigo, descripcion: t.descripcion }))
-          });
-          checkAllLoaded();
-        },
-        error: (error) => handleError(error, 'Tipos de Emisor')
-      });
-
-      // Cargar Códigos Extranjeros (T164) - TODOS para mapear IDs reales
-      this.catalogService.getTabla164().subscribe({
-        next: (data) => {
-          this.codigosExtranjerosL01 = data;
-          this.txtLogger.info('L01MainComponent', 'Códigos Extranjeros T164 cargados completamente', {
-            totalRegistros: this.codigosExtranjerosL01.length
-          });
-          checkAllLoaded();
-        },
-        error: (error) => handleError(error, 'Códigos Extranjeros')
-      });
-    });
-  }
-
-  /**
-   * Cargar datos reales del backend
-   */
-  private loadRealDataFromBackend(): void {
-    this.txtLogger.info('L01MainComponent', 'Cargando datos reales del backend');
-    
-    this.regulatoryService.getAllL01Data().subscribe({
-      next: (data: any[]) => {
-        this.datosL01 = this.transformBackendDataToL01Official(data);
-        this.filteredDataL01 = [...this.datosL01];
-        this.error = '';
-        this.loading = false;
-        
-        this.txtLogger.info('L01MainComponent', 'Datos reales del backend cargados exitosamente', {
-          totalRegistros: this.datosL01.length
-        });
+  private loadCatalogs(): void {
+    // Cargar Tabla 4 - Tipos de Identificación
+    this.t4Service.getAll().subscribe({
+      next: (data) => {
+        this.tabla4 = data;
+        console.log('✅ Tabla 4 cargada:', this.tabla4.length, 'registros');
       },
-      error: (error: any) => {
-        this.txtLogger.error('L01MainComponent', 'Error al cargar datos reales del backend', error);
-        this.loading = false;
-        
-        if (error.status === 0) {
-          this.error = 'Error de conectividad: No se puede conectar al servidor.';
-        } else if (error.status === 404) {
-          this.error = 'Endpoint no encontrado. Verifique la configuración del backend.';
-        } else if (error.status === 500) {
-          this.error = 'Error interno del servidor. Contacte al administrador.';
-        } else {
-          this.error = `Error ${error.status}: ${error.message || 'Error desconocido al cargar datos'}`;
+      error: (error) => {
+        console.error('❌ Error al cargar Tabla 4:', error);
+      }
+    });
+
+    // Cargar Tabla 173 - Clasificaciones
+    this.t173Service.getAll().subscribe({
+      next: (data) => {
+        this.tabla173 = data;
+        console.log('✅ Tabla 173 cargada:', this.tabla173.length, 'registros');
+      },
+      error: (error) => {
+        console.error('❌ Error al cargar Tabla 173:', error);
+      }
+    });
+
+    // Cargar Tabla 73 - Tipos de Emisor
+    this.t73Service.getAll().subscribe({
+      next: (data) => {
+        this.tabla73 = data;
+        console.log('✅ Tabla 73 cargada:', this.tabla73.length, 'registros');
+      },
+      error: (error) => {
+        console.error('❌ Error al cargar Tabla 73:', error);
+      }
+    });
+
+    // Cargar Tabla 164 - Emisores/Custodios
+    this.t164Service.getAll().subscribe({
+      next: (data) => {
+        this.tabla164 = data;
+        console.log('✅ Tabla 164 cargada:', this.tabla164.length, 'registros');
+      },
+      error: (error) => {
+        console.error('❌ Error al cargar Tabla 164:', error);
+      }
+    });
+  }
+
+  // ========================================
+  // CARGA DE DATOS
+  // ========================================
+
+  /**
+   * Cargar resumen de datos L01 normalizado como L02
+   */
+  private loadResume(): void {
+    this.loading = true;
+    console.log('🔄 L01 - Iniciando carga de datos...');
+    console.log('🌐 L01 - Endpoint configurado:', environment.backendEndpoint);
+
+    this.l01CatalogService.getResume().subscribe({
+      next: (data) => {
+        console.log('✅ L01 - Respuesta recibida del servidor:', data);
+        console.log('📊 L01 - Tipo de datos:', typeof data);
+        console.log('📊 L01 - Es array:', Array.isArray(data));
+        console.log('📊 L01 - Cantidad de registros:', data?.length || 0);
+
+        if (data && Array.isArray(data) && data.length > 0) {
+          console.log('🔍 L01 - Primer registro:', data[0]);
+          console.log('🔍 L01 - Estructura del primer registro:', Object.keys(data[0]));
         }
-        
-        this.datosL01 = [];
-        this.filteredDataL01 = [];
+
+        this.arrayResume = data || [];
+        this.loading = false;
+        console.log('✅ L01 - Datos asignados al arrayResume:', this.arrayResume.length);
+      },
+      error: (error) => {
+        console.error('❌ L01 - Error completo:', error);
+        console.error('❌ L01 - Status:', error.status);
+        console.error('❌ L01 - Message:', error.message);
+        console.error('❌ L01 - URL:', error.url);
+        this.loading = false;
+        this.arrayResume = [];
+        this.error = `Error al cargar datos: ${error.message || error.statusText || 'Error desconocido'}`;
       }
     });
   }
 
   // ========================================
-  // TRANSFORMACIÓN DE DATOS
+  // MANEJO DE MODALES
   // ========================================
 
-  /**
-   * Transformar datos del backend al formato oficial L01
-   * ✅ CORREGIDO: Mapeo correcto según estructura real de la API
-   */
-  private transformBackendDataToL01Official(backendData: any[]): L01RegulatoryData[] {
-    this.txtLogger.info('L01MainComponent', 'Iniciando transformación de datos del backend', {
-      totalRegistrosBackend: backendData.length
-    });
-    
-    // ✅ VALIDACIÓN ESTRICTA L01: Solo permitir códigos R y X
-    const codigosPermitidosL01 = ['R', 'X'];
-    
-    // ✅ CONTAR REGISTROS FILTRADOS: Para mostrar mensaje informativo
-    let registrosFiltrados = 0;
-    
-    const datosTransformados = backendData.map(item => {
-      // ✅ TRANSFORMACIÓN: Mapeo correcto según estructura real de la API
-      const transformedItem = {
-        tipoIdentificacion: this.mapTipoIdentificacion(item.codigoTipoIdentificacion),
-        identificacion: this.mapIdentificacion(item.codigoEmisor),
-        clasificacion: item.codigoClasificacionEmisor,
-        tipoEmisor: item.codigoTipoEmisor
-      };
-      
-      return transformedItem;
-    }).filter(item => {
-      // ✅ FILTRO ESTRICTO L01: Solo registros con códigos permitidos
-      const tipoIdentificacionValido = codigosPermitidosL01.includes(item.tipoIdentificacion);
-      const datosBasicosValidos = item.clasificacion > 0 && 
-                                  item.tipoEmisor > 0 && 
-                                  item.tipoIdentificacion !== '' && 
-                                  item.identificacion !== '';
-      
-      // ✅ VALIDACIÓN L01: Registrar errores de códigos no permitidos
-      if (!tipoIdentificacionValido && item.tipoIdentificacion !== '') {
-        this.txtLogger.error('L01MainComponent', 'REGISTRO L01 INVÁLIDO: Código de tipo de identificación no permitido', {
-          codigoInvalido: item.tipoIdentificacion,
-          codigosPermitidos: codigosPermitidosL01,
-          registro: item,
-          mensaje: 'Este registro contiene un código de tipo de identificación que no está permitido en L01'
-        });
-        registrosFiltrados++;
-      }
-      
-      return tipoIdentificacionValido && datosBasicosValidos;
-    });
-    
-    // ✅ ACTUALIZAR CONTADOR: Para mostrar en el mensaje informativo
-    this.registrosFiltrados = registrosFiltrados;
-    
-    this.txtLogger.info('L01MainComponent', 'Transformación L01 completada', {
-      totalRegistrosBackend: backendData.length,
-      registrosValidos: datosTransformados.length,
-      registrosFiltrados: registrosFiltrados
-    });
-    
-    return datosTransformados;
+  openModal(): void {
+    this.showModalForm = true;
   }
 
-  /**
-   * Mapear código de tipo de identificación a valor L01 oficial
-   * ✅ CORREGIDO: Mapeo correcto de ID a código usando catálogo completo
-   */
-  private mapTipoIdentificacion(codigo: number): string {
-    if (codigo === 0) return '';
-    
-    // Buscar en catálogo T4 por ID
-    const tipo = this.tiposIdentificacionL01.find(t => t.id === codigo);
-    if (tipo) {
-      return tipo.codigo; // Retornar 'R', 'X', 'C', etc. del catálogo real
-    }
-    
-    // ❌ NO SUPONER: Si no se encuentra, retornar vacío
-    this.txtLogger.warn('L01MainComponent', 'Tipo de identificación no encontrado en catálogo T4', { codigo });
-    return '';
+  onModalClosed(): void {
+    this.showModalForm = false;
+    this.loadResume();
   }
 
-  /**
-   * Mapear código de emisor a identificación L01 oficial
-   * ✅ CORREGIDO: Mapeo correcto de ID a código usando catálogo completo
-   */
-  private mapIdentificacion(codigo: number): string {
-    if (codigo === 0) return '';
-    
-    // Buscar en catálogo T164 por ID
-    const emisor = this.codigosExtranjerosL01.find(e => e.id === codigo);
-    if (emisor) {
-      this.txtLogger.info('L01MainComponent', 'Emisor mapeado correctamente', {
-        id: codigo,
-        codigo: emisor.codigo,
-        descripcion: emisor.descripcion
-      });
-      return emisor.codigo; // Retornar código extranjero del catálogo real
-    }
-    
-    // ❌ NO SUPONER: Si no se encuentra, retornar vacío
-    this.txtLogger.warn('L01MainComponent', 'Emisor no encontrado en catálogo T164', {
-      codigo: codigo,
-      catalogoDisponible: this.codigosExtranjerosL01.map(e => ({ id: e.id, codigo: e.codigo, descripcion: e.descripcion }))
-    });
-    return '';
+
+
+  showAddEmitterModal(): void {
+    this.showEmitterModal = true;
   }
 
-  /**
-   * Obtener descripción del tipo de identificación (para display)
-   * ✅ CORREGIDO: Descripción completa usando catálogo completo
-   */
-  getTipoIdentificacionDesc(codigo: string): string {
-    // Buscar en catálogo T4 por código
-    const tipo = this.tiposIdentificacionL01.find(t => t.codigo === codigo);
-    if (tipo) {
-      return `${tipo.codigo} - ${tipo.descripcion}`; // Usar descripción real del catálogo
-    }
-    
-    // ❌ NO SUPONER: Si no se encuentra, retornar código tal como está
-    this.txtLogger.warn('L01MainComponent', 'Descripción de tipo de identificación no encontrada en catálogo T4', {
-      codigo: codigo,
-      catalogoDisponible: this.tiposIdentificacionL01.map(t => ({ codigo: t.codigo, descripcion: t.descripcion }))
-    });
-    return codigo;
-  }
-
-  /**
-   * Obtener descripción de la clasificación
-   * ✅ CORREGIDO: Descripción completa usando catálogo completo
-   */
-  getClasificacionDesc(codigo: number): string {
-    const clasificacion = this.clasificacionesL01.find(c => c.id === codigo);
-    if (clasificacion) {
-      return clasificacion.descripcion;
-    }
-    
-    // ❌ NO SUPONER: Si no se encuentra, retornar descripción genérica
-    this.txtLogger.warn('L01MainComponent', 'Clasificación no encontrada en catálogo T173', { codigo });
-    return `Clasificación ${codigo}`;
-  }
-
-  /**
-   * Obtener descripción del tipo de emisor
-   * ✅ CORREGIDO: Descripción completa usando catálogo completo
-   */
-  getTipoEmisorDesc(codigo: number): string {
-    const tipo = this.tiposEmisorL01.find(t => t.id === codigo);
-    if (tipo) {
-      return tipo.descripcion;
-    }
-    
-    // ❌ NO SUPONER: Si no se encuentra, retornar descripción genérica
-    this.txtLogger.warn('L01MainComponent', 'Tipo de emisor no encontrado en catálogo T73', { codigo });
-    return `Tipo ${codigo}`;
+  onEmitterAdded(event: any): void {
+    this.showEmitterModal = false;
+    this.loadResume();
   }
 
   // ========================================
-  // ACCIONES PRINCIPALES DEL DASHBOARD
+  // ACCIONES DEL REPORTE
   // ========================================
 
-  /**
-   * Validar y generar reporte L01 completo
-   */
   validateAndGenerateReport(): void {
     this.loading = true;
-    this.error = '';
-    
-    this.txtLogger.info('L01MainComponent', 'Iniciando validación y generación de reporte L01');
-    
-    // ✅ VALIDACIÓN ESTRICTA L01: Verificar integridad de datos
-    const validacionL01 = this.validarIntegridadL01();
-    
-    if (validacionL01.esValido) {
-      this.txtLogger.info('L01MainComponent', 'Validación L01 exitosa - Datos integros', {
-        totalRegistros: this.datosL01.length,
-        registrosValidos: validacionL01.registrosValidos
-      });
-      
-      // Simular proceso de validación
-      setTimeout(() => {
-        this.loading = false;
-        this.txtLogger.info('L01MainComponent', 'Reporte L01 generado exitosamente');
-      }, 2000);
-    } else {
+    setTimeout(() => {
       this.loading = false;
-      this.error = `Error de integridad L01: ${validacionL01.errores.join(', ')}`;
-      this.txtLogger.error('L01MainComponent', 'Validación L01 fallida - Datos corruptos', {
-        errores: validacionL01.errores,
-        registrosInvalidos: validacionL01.registrosInvalidos
-      });
-    }
+    }, 2000);
   }
 
-  /**
-   * Validar integridad de datos L01 según especificaciones oficiales
-   * ✅ VALIDACIÓN ESTRICTA: Solo códigos R y X permitidos
-   */
-  private validarIntegridadL01(): { esValido: boolean; errores: string[]; registrosValidos: number; registrosInvalidos: any[] } {
-    const errores: string[] = [];
-    const registrosInvalidos: any[] = [];
-    const codigosPermitidosL01 = ['R', 'X'];
-    
-    this.datosL01.forEach((registro, index) => {
-      // ✅ VALIDAR TIPO IDENTIFICACIÓN: Solo R o X
-      if (!codigosPermitidosL01.includes(registro.tipoIdentificacion)) {
-        errores.push(`Registro ${index + 1}: Código de tipo de identificación '${registro.tipoIdentificacion}' no permitido en L01`);
-        registrosInvalidos.push({ registro, index, error: 'Tipo de identificación inválido' });
-      }
-      
-      // ✅ VALIDAR CLASIFICACIÓN: Solo 1, 2, 3, 4
-      if (![1, 2, 3, 4].includes(registro.clasificacion)) {
-        errores.push(`Registro ${index + 1}: Clasificación '${registro.clasificacion}' no permitida en L01`);
-        registrosInvalidos.push({ registro, index, error: 'Clasificación inválida' });
-      }
-      
-      // ✅ VALIDAR TIPO EMISOR: Solo códigos válidos de T73
-      const tipoEmisorValido = this.tiposEmisorL01.some(t => t.id === registro.tipoEmisor);
-      if (!tipoEmisorValido) {
-        errores.push(`Registro ${index + 1}: Tipo de emisor '${registro.tipoEmisor}' no encontrado en catálogo T73`);
-        registrosInvalidos.push({ registro, index, error: 'Tipo de emisor inválido' });
-      }
-    });
-    
-    return {
-      esValido: errores.length === 0,
-      errores,
-      registrosValidos: this.datosL01.length - registrosInvalidos.length,
-      registrosInvalidos
-    };
-  }
-
-  /**
-   * Exportar datos a formato TXT
-   */
   exportToTxt(): void {
-    if (this.datosL01.length === 0) {
-      this.error = 'No hay datos para exportar';
+    // Implementar exportación a TXT
+  }
+
+  // ========================================
+  // FILTROS Y UTILIDADES
+  // ========================================
+
+  getTotalRegistros(): number {
+    return this.arrayResume.length;
+  }
+
+  getFechaGeneracion(): string {
+    return new Date().toLocaleDateString('es-ES');
+  }
+
+  getCountByClasificacion(clasificacion: number): number {
+    return this.arrayResume.filter(item => item.codigoClasificacionEmisor === clasificacion).length;
+  }
+
+  getTipoIdentificacionDesc(tipoIdentificacion: any): string {
+    if (!tipoIdentificacion) return 'Desconocido';
+    console.log('tipoIdentificacion recibido:', tipoIdentificacion);
+    // Si es un objeto con descripcion
+    if (typeof tipoIdentificacion === 'object' && tipoIdentificacion.descripcion) {
+      return tipoIdentificacion.descripcion;
+    }
+
+    // Si es un número (ID) - caso más común según los datos reales
+    if (typeof tipoIdentificacion === 'number') {
+      const item = this.tabla4.find(t => t.id === tipoIdentificacion);
+      return item ? item.descripcion : `ID: ${tipoIdentificacion}`;
+    }
+
+    // Si es un string (código)
+    if (typeof tipoIdentificacion === 'string') {
+      const item = this.tabla4.find(t => t.codigo === tipoIdentificacion);
+      return item ? item.descripcion : tipoIdentificacion;
+    }
+
+    // Si es un objeto con código
+    if (typeof tipoIdentificacion === 'object' && tipoIdentificacion.codigo) {
+      const item = this.tabla4.find(t => t.codigo === tipoIdentificacion.codigo);
+      return item ? item.descripcion : tipoIdentificacion.codigo;
+    }
+
+    return 'Desconocido';
+  }
+
+  getClasificacionDesc(clasificacion: any): string {
+    if (!clasificacion) return 'Desconocido';
+
+    // Si es un objeto con descripcion
+    if (typeof clasificacion === 'object' && clasificacion.descripcion) {
+      return clasificacion.descripcion;
+    }
+
+    // Si es un número (ID) - caso más común según los datos reales
+    if (typeof clasificacion === 'number') {
+      const item = this.tabla173.find(t => t.id === clasificacion);
+      return item ? item.descripcion : `ID: ${clasificacion}`;
+    }
+
+    // Si es un string (código)
+    if (typeof clasificacion === 'string') {
+      const item = this.tabla173.find(t => t.codigo === clasificacion);
+      return item ? item.descripcion : clasificacion;
+    }
+
+    // Si es un objeto con código
+    if (typeof clasificacion === 'object' && clasificacion.codigo) {
+      const item = this.tabla173.find(t => t.codigo === clasificacion.codigo);
+      return item ? item.descripcion : clasificacion.codigo;
+    }
+
+    return 'Desconocido';
+  }
+
+  getTipoEmisorDesc(tipoEmisor: any): string {
+    if (!tipoEmisor) return 'Desconocido';
+
+    // Si es un objeto con descripcion
+    if (typeof tipoEmisor === 'object' && tipoEmisor.descripcion) {
+      return tipoEmisor.descripcion;
+    }
+
+    // Si es un número (ID) - caso más común según los datos reales
+    if (typeof tipoEmisor === 'number') {
+      const item = this.tabla73.find(t => t.id === tipoEmisor);
+      return item ? item.descripcion : `ID: ${tipoEmisor}`;
+    }
+
+    // Si es un string (código)
+    if (typeof tipoEmisor === 'string') {
+      const item = this.tabla73.find(t => t.codigo === tipoEmisor);
+      return item ? item.descripcion : tipoEmisor;
+    }
+
+    // Si es un objeto con código
+    if (typeof tipoEmisor === 'object' && tipoEmisor.codigo) {
+      const item = this.tabla73.find(t => t.codigo === tipoEmisor.codigo);
+      return item ? item.descripcion : tipoEmisor.codigo;
+    }
+
+    return 'Desconocido';
+  }
+
+  /**
+   * Obtener descripción de identificación desde Tabla 164
+   * @param codigoEmisor ID del emisor en Tabla 164
+   * @returns Descripción del emisor o el código si no se encuentra
+   */
+  getIdentificacionDesc(codigoEmisor: any): string {
+    if (!codigoEmisor) return 'Desconocido';
+
+    // Si es un objeto con descripcion
+    if (typeof codigoEmisor === 'object' && codigoEmisor.descripcion) {
+      return codigoEmisor.descripcion;
+    }
+
+    // Si es un número (ID) - caso más común según los datos reales
+    if (typeof codigoEmisor === 'number') {
+      const item = this.tabla164.find(t => t.id === codigoEmisor);
+      return item ? item.descripcion : `ID: ${codigoEmisor}`;
+    }
+
+    // Si es un string (código)
+    if (typeof codigoEmisor === 'string') {
+      const item = this.tabla164.find(t => t.codigo === codigoEmisor);
+      return item ? item.descripcion : codigoEmisor;
+    }
+
+    // Si es un objeto con código
+    if (typeof codigoEmisor === 'object' && codigoEmisor.codigo) {
+      const item = this.tabla164.find(t => t.codigo === codigoEmisor.codigo);
+      return item ? item.descripcion : codigoEmisor.codigo;
+    }
+
+    return 'Desconocido';
+  }
+
+  getColumnTitle(column: string): string {
+    const titles: { [key: string]: string } = {
+      tipoIdentificacion: 'Tipo de Identificación',
+      identificacion: 'Identificación',
+      clasificacion: 'Clasificación',
+      tipoEmisor: 'Tipo de Emisor'
+    };
+    return titles[column] || column;
+  }
+
+  onRangeChanged(range: { from: string; to: string }) {
+
+
+    if (!range.from || !range.to) {
+      this.seeFilterTable = false;
+      this.loadResume();
       return;
     }
 
-    this.txtLogger.info('L01MainComponent', 'Iniciando exportación a TXT');
-    
-    try {
-      this.exportService.exportToTxt(this.datosL01);
-      this.txtLogger.info('L01MainComponent', 'Exportación TXT completada exitosamente');
-    } catch (error) {
-      this.error = 'Error inesperado durante la exportación';
-      this.txtLogger.error('L01MainComponent', 'Error inesperado en exportación TXT', error);
-    }
-  }
+    this.loading = true;
 
-  /**
-   * Abrir modal para crear nuevo registro
-   */
-  openCreateModal(): void {
-    this.editData = null;
-    this.showModalForm = true;
-    this.txtLogger.info('L01MainComponent', 'Modal de creación abierto');
-  }
+    this.l01CatalogService.getL01ByFechaCreacion(range.from, range.to).subscribe({
+      next: (data) => {
+        this.filteredL01 = data;
 
-  /**
-   * Abrir modal para editar registro existente
-   */
-  openEditModal(record: L01RegulatoryData): void {
-    this.editData = { ...record };
-    this.showModalForm = true;
-    this.txtLogger.info('L01MainComponent', 'Modal de edición abierto para registro', record);
-  }
+        this.filterData = data.map(item => ({
+          codigoEmisor: item.codigoEmisor,
+          tipoIdentificacion: this.getTipoIdentificacionDesc(item.codigoTipoIdentificacion),
+          identificacion: this.getIdentificacionDesc(item.codigoEmisor),
+          clasificacion: this.getClasificacionDesc(item.codigoClasificacionEmisor),
+          tipoEmisor: this.getTipoEmisorDesc(item.codigoTipoEmisor),
+        }));
 
-  // ========================================
-  // MANEJO DEL MODAL
-  // ========================================
-
-  /**
-   * Modal cerrado
-   */
-  onModalClosed(): void {
-    this.showModalForm = false;
-    this.editData = null;
-    this.txtLogger.info('L01MainComponent', 'Modal cerrado');
-  }
-
-  /**
-   * Datos guardados desde el modal
-   */
-  onModalDataSaved(data: L01RegulatoryData): void {
-    this.txtLogger.info('L01MainComponent', 'Datos guardados desde modal', data);
-    
-    if (this.editData) {
-      // Actualizar registro existente
-      const index = this.datosL01.findIndex(item => 
-        item.identificacion === this.editData?.identificacion
-      );
-      if (index !== -1) {
-        this.datosL01[index] = data;
-        this.txtLogger.info('L01MainComponent', 'Registro actualizado en la lista');
+        this.seeFilterTable = this.filterData.length > 0;
+        this.loading = false;
+      },
+      error: (error: any) => {
+        console.error('Error', error);
+        this.seeFilterTable = false;
+        this.loading = false;
       }
-    } else {
-      // Agregar nuevo registro
-      this.datosL01.push(data);
-      this.txtLogger.info('L01MainComponent', 'Nuevo registro agregado a la lista');
-    }
-    
-    // Actualizar datos filtrados
-    this.applyGridFilters();
-    
-    // Cerrar modal
-    this.showModalForm = false;
-    this.editData = null;
-  }
-
-  // ========================================
-  // FILTROS DEL GRID
-  // ========================================
-
-  /**
-   * Aplicar filtros al grid
-   */
-  applyGridFilters(): void {
-    this.filteredDataL01 = this.datosL01.filter(item => {
-      const matchTipoIdentificacion = !this.tipoIdentificacion || 
-        item.tipoIdentificacion === this.tipoIdentificacion;
-      
-      const matchClasificacion = !this.clasificacion || 
-        item.clasificacion === +this.clasificacion;
-      
-      const matchTipoEmisor = !this.tipoEmisor || 
-        item.tipoEmisor === +this.tipoEmisor;
-      
-      return matchTipoIdentificacion && matchClasificacion && matchTipoEmisor;
-    });
-    
-    this.txtLogger.info('L01MainComponent', 'Filtros aplicados al grid', {
-      filtros: { tipoIdentificacion: this.tipoIdentificacion, clasificacion: this.clasificacion, tipoEmisor: this.tipoEmisor },
-      totalFiltrado: this.filteredDataL01.length
     });
   }
 
-  /**
-   * Limpiar filtros del grid
-   */
-  clearGridFilters(): void {
-    this.tipoIdentificacion = '';
-    this.clasificacion = '';
-    this.tipoEmisor = '';
-    this.filteredDataL01 = [...this.datosL01];
-    
-    this.txtLogger.info('L01MainComponent', 'Filtros del grid limpiados');
-  }
 
-  // ========================================
-  // FUNCIONES DE DESCRIPCIÓN PARA FILTROS
-  // ========================================
-
-  
-
-  // ========================================
-  // FUNCIONES DE RESUMEN
-  // ========================================
-
-  /**
-   * Obtener total de registros
-   */
-  getTotalRegistros(): number {
-    return this.datosL01.length;
-  }
-
-  /**
-   * Obtener fecha de generación
-   */
-  getFechaGeneracion(): string {
-    return new Date().toLocaleDateString('es-EC');
-  }
-
-  /**
-   * Contar registros por clasificación
-   */
-  getCountByClasificacion(clasificacion: number): number {
-    return this.datosL01.filter(item => item.clasificacion === clasificacion).length;
-  }
-
-  // ========================================
-  // FUNCIONES DE TOOLTIP
-  // ========================================
-
-  /**
-   * Mostrar tooltip de campo
-   */
-  showFieldTooltip(fieldName: string, event: MouseEvent): void {
-    const tooltip = getL01FieldTooltip(fieldName);
-    if (tooltip) {
-      this.currentTooltip = tooltip;
-      this.showTooltip = true;
-      this.tooltipPosition = { x: event.clientX, y: event.clientY };
-    }
-  }
-
-  /**
-   * Ocultar tooltip
-   */
-  hideTooltip(): void {
-    this.showTooltip = false;
-    this.currentTooltip = null;
-  }
-
-  /**
-   * Obtener título de columna
-   */
-  getColumnTitle(columnName: string): string {
-    const tooltip = getL01FieldTooltip(columnName);
-    return tooltip ? tooltip.title : columnName;
-  }
-
-  // ========================================
-  // FUNCIONES DE DEBUG Y PRUEBA
-  // ========================================
-
-  /**
-   * Simular error para pruebas
-   */
-  testError(): void {
-    this.txtLogger.error('L01MainComponent', 'Error simulado para pruebas');
-    this.error = 'Error simulado para pruebas de logging';
-  }
-
-  /**
-   * Simular advertencia para pruebas
-   */
-  testWarning(): void {
-    this.txtLogger.warn('L01MainComponent', 'Advertencia simulada para pruebas');
-  }
-
-  /**
-   * Refrescar datos
-   */
-  refreshData(): void {
-    this.txtLogger.info('L01MainComponent', 'Refrescando datos');
-    this.loadInitialData();
-  }
-
-  /**
-   * Alternar visibilidad del monitor de logs
-   */
-  toggleLogMonitor(): void {
-    this.showLogMonitor = !this.showLogMonitor;
-    this.txtLogger.info('L01MainComponent', `Monitor de logs ${this.showLogMonitor ? 'activado' : 'desactivado'}`);
-  }
 }
